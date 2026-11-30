@@ -7,10 +7,10 @@ from copilot import (brakujace_kolumny_symulacji, wczytaj_dane, do_tygodni, tren
 st.set_page_config(page_title='AI Navigator', page_icon='🧭', layout='wide')
 st.markdown("""
 <style>
-.block-container{padding-top:1.2rem;max-width:1400px}
+.block-container{padding-top:4.5rem;max-width:1400px}
 #MainMenu, footer{visibility:hidden}
 .nav-header{background:linear-gradient(110deg,#2F2F2F 0%,#474747 100%);color:#FFFFFF;padding:26px 32px;border-radius:14px;margin-bottom:18px}
-.nav-header h1{color:#FFFFFF;font-size:2rem;margin:0;padding:0;letter-spacing:.3px}
+.nav-header h1{color:#FFFFFF;font-size:2rem;line-height:1.3;margin:0;padding:0;letter-spacing:.3px}
 .nav-header p{color:#D5D8DB;margin:6px 0 0 0;font-size:1rem}
 .nav-chip{display:inline-block;background:rgba(0,157,225,.20);color:#8AD6F7;border:1px solid rgba(0,157,225,.55);padding:2px 12px;border-radius:999px;font-size:.78rem;margin:10px 8px 0 0}
 [data-testid="stMetric"]{background:#FFFFFF;border:1px solid #DADDE0;border-left:5px solid #009DE1;border-radius:10px;padding:14px 18px;box-shadow:0 1px 2px rgba(16,36,58,.05)}
