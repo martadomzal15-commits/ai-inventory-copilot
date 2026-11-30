@@ -1,0 +1,8 @@
+﻿data_wejscia;sku_id;sku_name;typ_zdarzenia;zmiana_proc;cena_przed_mediana;cena_po_mediana;liczba_produktow;udzial_produktow_proc;typ_dopasowania;zrodlo
+2026-04-01;SKU_017;Amoksiklav_625mg_20tab;podwyzka_doplaty;3.7;9.93;10.3;1;100.0;MARKA_INNE_OPAKOWANIE;obwieszczenie MZ
+2026-04-01;SKU_020;Augmentin_875mg_14tab;podwyzka_doplaty;3.5;19.47;20.15;1;100.0;MARKA_DOKLADNE;obwieszczenie MZ
+2026-04-01;SKU_024;Atorwastatyna_40mg_30tab;obnizka_ceny;-35.8;23.95;15.37;1;6.0;GENERYK_SUBSTANCJA;obwieszczenie MZ
+2026-04-01;SKU_024;Atorwastatyna_40mg_30tab;obnizka_doplaty;-61.9;12.11;4.61;1;6.0;GENERYK_SUBSTANCJA;obwieszczenie MZ
+2026-04-01;SKU_027;Metformina_1000mg_60tab;obnizka_doplaty;-1.4;17.69;17.44;6;32.0;GENERYK_SUBSTANCJA;obwieszczenie MZ
+2026-04-01;SKU_028;Empagliflozyna_25mg_30tab;obnizka_ceny;-2.3;228.66;223.9;2;100.0;SUBSTANCJA_INNA_DAWKA;obwieszczenie MZ
+2026-04-01;SKU_028;Empagliflozyna_25mg_30tab;podwyzka_doplaty;103.6;71.94;148.5;2;100.0;SUBSTANCJA_INNA_DAWKA;obwieszczenie MZ
