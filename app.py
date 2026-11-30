@@ -4,9 +4,31 @@ import second_life as sl, asystent as asy
 import datetime
 from copilot import (brakujace_kolumny_symulacji, wczytaj_dane, do_tygodni, trenuj_i_prognozuj, metryki, mape, symuluj, podsumowanie, rekomendacje, roi)
 
-st.set_page_config(page_title='AI Navigator', page_icon='📦', layout='wide')
-st.title('📦 AI Navigator')
-st.caption('Inteligentne rekomendacje zapasów i ich wpływ na wynik finansowy – pilotaż: jeden magazyn, 30 SKU. Dane syntetyczne.')
+st.set_page_config(page_title='AI Navigator', page_icon='🧭', layout='wide')
+st.markdown("""
+<style>
+.block-container{padding-top:1.2rem;max-width:1400px}
+#MainMenu, footer{visibility:hidden}
+.nav-header{background:linear-gradient(110deg,#10243A 0%,#173B55 100%);color:#F6F7F4;padding:26px 32px;border-radius:14px;margin-bottom:18px}
+.nav-header h1{color:#F6F7F4;font-size:2rem;margin:0;padding:0;letter-spacing:.3px}
+.nav-header p{color:#C9D3DC;margin:6px 0 0 0;font-size:1rem}
+.nav-chip{display:inline-block;background:rgba(92,201,167,.18);color:#9FE3CB;border:1px solid rgba(92,201,167,.45);padding:2px 12px;border-radius:999px;font-size:.78rem;margin:10px 8px 0 0}
+[data-testid="stMetric"]{background:#FFFFFF;border:1px solid #DDE2DE;border-left:5px solid #17705A;border-radius:10px;padding:14px 18px;box-shadow:0 1px 2px rgba(16,36,58,.05)}
+[data-testid="stMetricLabel"]{color:#5B6773}
+[data-testid="stMetricValue"]{color:#10243A;font-weight:700}
+.stTabs [data-baseweb="tab-list"]{gap:6px;border-bottom:2px solid #DDE2DE}
+.stTabs [data-baseweb="tab"]{font-weight:600;color:#5B6773;padding:10px 18px}
+.stTabs [aria-selected="true"]{color:#17705A}
+.stTabs [data-baseweb="tab-highlight"]{background-color:#17705A;height:3px}
+[data-testid="stSidebar"]{background:#FFFFFF;border-right:1px solid #DDE2DE}
+h2,h3{color:#10243A;font-weight:700}
+[data-testid="stDataFrame"]{border:1px solid #DDE2DE;border-radius:10px}
+.stButton>button,.stDownloadButton>button{border-radius:8px;font-weight:600}
+</style>
+<div class="nav-header"><h1>AI Navigator</h1>
+<p>Inteligentne rekomendacje zapasów i ich wpływ na wynik finansowy – pilotaż NEUCA: prognoza popytu, symulacja AS-IS vs AI, ROI i ratowanie leków zagrożonych przeterminowaniem.</p>
+<span class="nav-chip">Dane syntetyczne</span><span class="nav-chip">Człowiek decyduje</span><span class="nav-chip">Pilotaż: 30 SKU</span></div>
+""", unsafe_allow_html=True)
 
 # ---------- dane wejściowe ----------
 with st.sidebar:
@@ -61,7 +83,7 @@ def opis_wyniku(m):
     if d >= 1: return f'Na tych danych prosta średnia MA4 jest lepsza od LightGBM o {d:.1f} pp.'
     return f'Na tych danych LightGBM jest lepszy od MA4 o {-d:.1f} pp (jeden podział train/test – wynik wymaga potwierdzenia).'
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(['📈 Prognoza popytu', '✅ Rekomendacje', '⚖️ AS-IS vs AI', '💰 ROI', '♻️ SECOND LIFE'])
+tab1, tab2, tab3, tab4, tab5 = st.tabs(['Prognoza popytu', 'Rekomendacje', 'AS-IS vs AI', 'ROI', 'SECOND LIFE'])
 
 # ---------- 1. prognoza ----------
 with tab1:
@@ -73,14 +95,14 @@ with tab1:
     import altair as alt
     dl = d.reset_index().melt('week', var_name='Seria', value_name='popyt')
     st.altair_chart(alt.Chart(dl).mark_line().encode(x=alt.X('week:T', title='Tydzień'), y=alt.Y('popyt:Q', title='Popyt (szt. na tydzień)'),
-        color=alt.Color('Seria:N', scale=alt.Scale(domain=['Rzeczywisty popyt', 'MA4', 'LightGBM'], range=['#d62728', '#1f77b4', '#2ca02c']), legend=alt.Legend(orient='top', title=None)),
+        color=alt.Color('Seria:N', scale=alt.Scale(domain=['Rzeczywisty popyt', 'MA4', 'LightGBM'], range=['#10243A', '#17705A', '#B85212']), legend=alt.Legend(orient='top', title=None)),
         strokeDash=alt.StrokeDash('Seria:N', scale=alt.Scale(domain=['Rzeczywisty popyt', 'MA4', 'LightGBM'], range=[[1, 0], [5, 3], [5, 3]]), legend=None)), width='stretch')
     kat = te.groupby('category').apply(lambda x: pd.Series({'MA4': mape(x.demand, x.ma4), 'LightGBM': mape(x.demand, x.lgb)}), include_groups=False).round(1)
     st.subheader('MAPE wg kategorii (%)'); 
     kl = kat[['MA4', 'LightGBM']].reset_index().melt('category', var_name='Model', value_name='mape')
     st.altair_chart(alt.Chart(kl).mark_bar().encode(x=alt.X('category:N', title=None, axis=alt.Axis(labelAngle=-90)), xOffset='Model:N',
         y=alt.Y('mape:Q', title='MAPE (%)', scale=alt.Scale(domain=[0, 40], nice=False)),
-        color=alt.Color('Model:N', scale=alt.Scale(domain=['MA4', 'LightGBM'], range=['#1f77b4', '#2ca02c']), legend=alt.Legend(orient='top', title=None))), width='stretch')
+        color=alt.Color('Model:N', scale=alt.Scale(domain=['MA4', 'LightGBM'], range=['#17705A', '#B85212']), legend=alt.Legend(orient='top', title=None))), width='stretch')
 
 # ---------- 2. rekomendacje ----------
 with tab2:
@@ -115,7 +137,7 @@ with tab3:
         kzl = kz.reset_index().melt('category', var_name='Scenariusz', value_name='zapas')
         st.altair_chart(alt.Chart(kzl).mark_bar().encode(x=alt.X('category:N', title=None, axis=alt.Axis(labelAngle=-90)), xOffset='Scenariusz:N',
             y=alt.Y('zapas:Q', title='Zapas (zł)', scale=alt.Scale(zero=True)),
-            color=alt.Color('Scenariusz:N', scale=alt.Scale(domain=['AS-IS', 'AI'], range=['#7f7f7f', '#ff7f0e']), legend=alt.Legend(orient='top', title=None))), width='stretch')
+            color=alt.Color('Scenariusz:N', scale=alt.Scale(domain=['AS-IS', 'AI'], range=['#5B6773', '#B85212']), legend=alt.Legend(orient='top', title=None))), width='stretch')
         st.caption('AS-IS to założony proces (stała średnia popytu, duże partie, bez uwzględnienia dostawcy), a nie dane NEUCA. Ten sam popyt i te same losowania dostaw w obu scenariuszach; wynik = średnia z 30 przebiegów. '
                    'Odpisy w oknie 180 dni nie różnią się (krótki okres wobec terminów ważności).')
 
@@ -172,7 +194,7 @@ with tab5:
             st.download_button('Pobierz plan (CSV)', pl.to_csv(index=False).encode('utf-8-sig'), 'plan_second_life.csv', 'text/csv')
             g = r[r.status == 'ZAGROŻONA'].groupby('magazyn').wartosc_zagrozona_zl.sum().rename('Wartość zagrożona').to_frame().join(pl.groupby('magazyn').netto_zl.sum().rename('Uratowane planem')).fillna(0).reset_index().melt('magazyn', var_name='Miara', value_name='zl')
             st.altair_chart(alt.Chart(g).mark_bar().encode(x=alt.X('magazyn:N', title=None), xOffset='Miara:N', y=alt.Y('zl:Q', title='zł', scale=alt.Scale(zero=True)),
-                color=alt.Color('Miara:N', scale=alt.Scale(domain=['Wartość zagrożona', 'Uratowane planem'], range=['#d62728', '#2ca02c']), legend=alt.Legend(orient='top', title=None))), width='stretch')
+                color=alt.Color('Miara:N', scale=alt.Scale(domain=['Wartość zagrożona', 'Uratowane planem'], range=['#B23A3A', '#17705A']), legend=alt.Legend(orient='top', title=None))), width='stretch')
         ob = r[r.status == 'OBSERWUJ']
         if len(ob):
             st.markdown('**Do obserwacji** (zapas pokrywa ≥70% popytu do końca ważności – jeszcze bez straty, ale blisko granicy)')
