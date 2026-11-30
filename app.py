@@ -1,6 +1,6 @@
 import io
 import numpy as np, pandas as pd, streamlit as st, altair as alt
-import second_life as sl, asystent as asy
+import second_life as sl, asystent as asy, zdarzenia as zdz
 import datetime
 from copilot import (brakujace_kolumny_symulacji, wczytaj_dane, do_tygodni, trenuj_i_prognozuj, metryki, mape, symuluj, podsumowanie, rekomendacje, roi)
 
@@ -43,6 +43,14 @@ with st.sidebar:
     st.header('2. SECOND LIFE (partie)')
     f_p = st.file_uploader('Partie z terminami ważności (CSV, sieć magazynów) – opcjonalnie', type='csv')
     st.caption('Bez pliku używane są przykładowe, syntetyczne partie dla 3 magazynów (stan na 27.12.2025).')
+    st.header('3. Zdarzenia MZ')
+    f_z = st.file_uploader('Zdarzenia z obwieszczeń MZ (CSV) – opcjonalnie', type='csv')
+    uw_z = st.checkbox('Uwzględnij zdarzenia MZ', value=True)
+    with st.expander('Założenia zdarzeń MZ'):
+        el_z = st.slider('Elastyczność popytu na zmianę dopłaty', 0.0, 1.0, 0.3, 0.05)
+        hor_z = st.number_input('Horyzont zdarzeń (dni od końca danych)', 0, 365, 120, 10)
+        okno_z = st.number_input('Okno wpływu na zamówienia (dni)', 0, 120, 30, 5)
+    st.caption('Bez pliku używane zdarzenia z obwieszczenia MZ z 1.04.2026 (zmiany cen i dopłat). Elastyczność to założenie, nie estymacja. Kolumny: data_wejscia, sku_id, typ_zdarzenia, zmiana_proc.')
 
 if f_h is None or f_t is None:
     st.info('Wgraj oba pliki CSV w panelu bocznym albo wybierz dane przykładowe.'); st.stop()
@@ -62,6 +70,11 @@ except Exception as e:
 
 mag = ', '.join(sorted(test['magazine'].dropna().astype(str).unique())) if 'magazine' in test.columns else 'nie podano (brak kolumny magazine)'
 st.markdown(f"**Wczytane dane:** magazyn **{mag}** · {test['sku_id'].nunique()} SKU · historia {hist['date'].min():%d.%m.%Y}–{hist['date'].max():%d.%m.%Y} · okres bieżący {test['date'].min():%d.%m.%Y}–{test['date'].max():%d.%m.%Y}")
+
+ref_data = pd.Timestamp(test['date'].max()); zd_ef = pd.DataFrame(columns=['sku_id', 'data_wejscia', 'dni', 'efekt', 'opis'])
+if uw_z:
+    try: zd_ef = zdz.efekty(zdz.wczytaj(f_z if f_z is not None else 'dane/zdarzenia.csv'), ref_data, el_z, hor_z)
+    except Exception as e: st.warning(f'Zdarzenia MZ pominięte: {e}')
 
 @st.cache_data(show_spinner='Symulacja AS-IS vs AI (30 przebiegów)…')
 def sym(h_bytes, t_bytes):
@@ -108,13 +121,22 @@ with tab1:
 with tab2:
     try:
         if brak: raise ValueError('wymagane są dodatkowe kolumny w pliku bieżącym (lista w komunikacie nad zakładkami)')
-        rek = rekomendacje(test, te)
+        kor = {r_.sku_id: 1 + r_.efekt for r_ in zd_ef.itertuples() if r_.dni <= okno_z}
+        rek = rekomendacje(test, te, korekta=kor)
+        if len(zd_ef):
+            zm = {r_.sku_id: f"{r_.opis} od {r_.data_wejscia:%d.%m.%Y}: popyt {r_.efekt*100:+.1f}%" + ('' if r_.dni <= okno_z else ' (poza oknem – tylko ostrzeżenie)') for r_ in zd_ef.itertuples()}
+            rek['zdarzenie_MZ'] = rek.sku_id.map(zm).fillna('-')
         c = st.columns(4)
         c[0].metric('Do zamówienia', int((rek.rekomendacja == 'ZAMÓW').sum())); c[1].metric('Do wstrzymania / zmniejszenia', int(rek.rekomendacja.str.startswith('WSTRZ').sum()))
         c[2].metric('SKU z ryzykiem', int((rek.ryzyko != '-').sum())); c[3].metric('Wartość zapasu (zł)', f"{rek.wartosc_zapasu_zl.sum():,.0f}".replace(',', ' '))
         filtr = st.multiselect('Pokaż rekomendacje', sorted(rek.rekomendacja.unique()), default=sorted(rek.rekomendacja.unique()))
         st.dataframe(rek[rek.rekomendacja.isin(filtr)], width="stretch", hide_index=True)
         st.download_button('Pobierz rekomendacje (CSV)', rek.to_csv(index=False).encode('utf-8-sig'), 'rekomendacje.csv', 'text/csv')
+        if len(zd_ef):
+            with st.expander(f'Zdarzenia MZ w horyzoncie {hor_z} dni ({len(zd_ef)} SKU)'):
+                st.dataframe(zd_ef.assign(efekt_popytu_proc=(zd_ef.efekt * 100).round(1), data_wejscia=zd_ef.data_wejscia.dt.strftime('%d.%m.%Y'), uwzgledniony_w_zamowieniach=np.where(zd_ef.dni <= okno_z, 'tak', 'nie (poza oknem)'))
+                             [['sku_id', 'opis', 'data_wejscia', 'dni', 'efekt_popytu_proc', 'uwzgledniony_w_zamowieniach']], width='stretch', hide_index=True)
+                st.caption('Efekt = −elastyczność × zmiana dopłaty × udział produktów (założenie). Zdarzenia dalsze niż okno wpływu nie zmieniają zamówień, ale ostrzegają planistę; w SECOND LIFE są uwzględnione w horyzoncie ważności partii.')
         st.caption('Reguła: punkt zamówienia = prognoza × czas dostawy (z poprawką na zawodność dostawcy) + zapas bezpieczeństwa (95% obsługi). Ryzyko przeterminowania: zapas nie rozejdzie się przed końcem ważności najstarszej partii (<90 dni).')
     except Exception as e:
         st.warning(f'Rekomendacje niedostępne: {e}')
@@ -165,12 +187,45 @@ with tab4:
         st.subheader('Struktura korzyści rocznych (zł)'); st.bar_chart(kb)
         st.caption(f"Maksymalny koszt wdrożenia przy NPV = 0: {fm(r['maks_wdrozenie'])} zł. Marża brutto NEUCA ok. 11,5% (raport III kw. 2025); koszty wdrożenia i pozostałe parametry to założenia własne. Wynik dotyczy pilotażu jednego magazynu.")
 
+        # ---------- wrażliwość i niepewność ----------
+        st.divider(); st.subheader('Wrażliwość wyniku na założenia')
+        base = dict(koszt_kapitalu=kk, koszt_utrzymania=ku, realizacja=re, odzysk_marzy=om, unikane_odpisy=uo, wdrozenie=wd, utrzymanie=ut, dyskonto=dy)
+        da_, dm_ = a.zapas_sr_zl - b.zapas_sr_zl, a.utracona_marza_zl - b.utracona_marza_zl
+        f_npv = lambda z: roi(da_, dm_, odp, z, dni)['npv']
+        klucze = [('koszt_kapitalu', 'Koszt kapitału', 0), ('koszt_utrzymania', 'Koszt utrzymania zapasu', 1), ('realizacja', 'Realizacja redukcji zapasu', 2), ('odzysk_marzy', 'Odzysk marży z braków', 3),
+                  ('unikane_odpisy', 'Unikane odpisy', 4), ('wdrozenie', 'Koszt wdrożenia', 5), ('utrzymanie', 'Koszt utrzymania rocznie', 6)]
+        zakres = {k: (min(v[i] for v in sc.values()), max(v[i] for v in sc.values())) for k, _, i in klucze}
+        npv0 = f_npv(base); wr = []
+        for k, nazwa, i in klucze:
+            lo, hi = zakres[k]; w = [f_npv({**base, k: lo}), f_npv({**base, k: hi})]
+            wr.append(dict(Założenie=nazwa, od=min(w), do=max(w), rozpietosc=abs(w[0] - w[1])))
+        wr = pd.DataFrame(wr).sort_values('rozpietosc', ascending=False)
+        tor = alt.Chart(wr).mark_bar(color='#009DE1').encode(y=alt.Y('Założenie:N', sort=list(wr['Założenie']), title=None, axis=alt.Axis(labelLimit=320)), x=alt.X('od:Q', title='NPV 3 lata (zł)'), x2='do:Q')
+        lin = alt.Chart(pd.DataFrame({'x': [npv0]})).mark_rule(color='#474747', strokeDash=[4, 3]).encode(x='x:Q')
+        st.altair_chart(tor + lin, width='stretch')
+        st.caption(f'Każde założenie zmieniane osobno między wartością ostrożną a optymistyczną (pozostałe jak w suwakach); linia = NPV przy bieżących suwakach ({fm(npv0)} zł). Im dłuższy pasek, tym mocniej założenie decyduje o wyniku.')
+        st.subheader('Zakres wyniku (symulacja Monte Carlo założeń)')
+        rng = np.random.default_rng(42); N = 3000
+        def los(k):
+            lo, hi = zakres[k]; mo = min(max(base[k], lo), hi)
+            return rng.triangular(lo, mo, hi, N) if hi > lo else np.full(N, lo)
+        S_ = {k: los(k) for k, _, _ in klucze}
+        sam = np.array([f_npv({**base, **{k: S_[k][j] for k in S_}}) for j in range(N)])
+        q10, q50, q90 = np.percentile(sam, [10, 50, 90]); pm = st.columns(4)
+        pm[0].metric('NPV P10 (zł)', fm(q10)); pm[1].metric('NPV P50 (zł)', fm(q50)); pm[2].metric('NPV P90 (zł)', fm(q90)); pm[3].metric('Szansa NPV > 0', f'{(sam > 0).mean() * 100:.0f}%')
+        st.altair_chart(alt.Chart(pd.DataFrame({'npv': sam})).mark_bar(color='#009DE1').encode(x=alt.X('npv:Q', bin=alt.Bin(maxbins=40), title='NPV 3 lata (zł)'), y=alt.Y('count()', title='Liczba losowań')), width='stretch')
+        st.caption('3000 losowań; każde założenie losowane z rozkładu trójkątnego między wartością ostrożną a optymistyczną (moda = suwak). To niepewność założeń, nie popytu: dane symulacji (jeden magazyn, 180 dni) pozostają stałe.')
+
 # ---------- 5. SECOND LIFE ----------
 with tab5:
     st.subheader('SECOND LIFE: ratowanie wartości leków zagrożonych przeterminowaniem')
     st.caption('Które partie nie zdążą się sprzedać przed końcem ważności (reguła FEFO, bieżące tempo popytu), kiedy działać i gdzie przenieść zapas w sieci – po uwzględnieniu kosztów. Planista zatwierdza plan; transfer i wstrzymanie partii wymagają akceptacji QA (GDP).')
     try:
         partie = pd.read_csv(f_p) if f_p is not None else pd.read_csv('dane/partie_siec.csv')
+        if len(zd_ef):
+            partie = partie.copy(); mp = zd_ef.set_index('sku_id')
+            partie['efekt_popytu'] = partie['sku_id'].map(mp['efekt']).fillna(0.0); partie['dni_do_zdarzenia'] = partie['sku_id'].map(mp['dni']).fillna(0).astype(int)
+            st.caption(f"Zdarzenia MZ zmieniają prognozowany popyt dla {int((mp.efekt.abs() > 0).sum())} SKU (po dacie wejścia w życie) – uwzględnione w ryzyku partii i w planie.")
         with st.expander('Założenia kosztowe i popytowe (własne – można zmieniać)'):
             c1, c2, c3, c4 = st.columns(4)
             par = dict(
@@ -179,10 +234,16 @@ with tab5:
                 rabat=c3.slider('Rabat w promocji (%)', 0, 50, 20, 5) / 100, elastycznosc=c3.slider('Elastyczność popytu na rabat', 0.0, 4.0, 1.5, 0.1),
                 zwrot_odzysk=c4.slider('Odzysk przy zwrocie (% kosztu)', 0, 100, 60, 5) / 100, zwrot_min_dni=c4.number_input('Min. dni do ważności dla zwrotu', 0, 365, 60, 5),
                 min_dni_po_transferze=c1.number_input('Min. termin po transferze (dni)', 0, 90, 14))
+            wacc = st.slider('Koszt kapitału WACC (%/rok) – do kosztu zamrożonego zapasu', 0.0, 15.0, 8.0, 0.5) / 100
         r, pl = sl.plan(partie, par); s = sl.podsumowanie(r, pl)
         c = st.columns(4); fm = lambda x: f'{x:,.0f}'.replace(',', ' ')
         c[0].metric('Partie zagrożone / obserwowane', f"{s['zagrozone']} / {s['obserwuj']}"); c[1].metric('Wartość zagrożona (zł)', fm(s['wartosc_zagrozona_zl']))
         c[2].metric('Wartość uratowana planem (zł)', fm(s['wartosc_uratowana_zl'])); c[3].metric('Udział uratowany', f"{s['udzial_uratowany']*100:.0f}%")
+        zg = r[r.status == 'ZAGROŻONA']; kkap = float((zg.wartosc_zagrozona_zl * wacc * zg.dni_do_waznosci / 365).sum())
+        c2_ = st.columns(3)
+        c2_[0].metric('Koszt kapitału zamrożonego (zł)', fm(kkap)); c2_[1].metric('Łączny koszt bez działań (odpis + kapitał, zł)', fm(s['wartosc_zagrozona_zl'] + kkap))
+        c2_[2].metric('Udział kapitału w koszcie bez działań', f"{kkap / (s['wartosc_zagrozona_zl'] + kkap) * 100:.0f}%" if s['wartosc_zagrozona_zl'] + kkap else '0%')
+        st.caption('Koszt kapitału = wartość zagrożonych partii × WACC × dni do końca ważności / 365: koszt alternatywny zamrożenia gotówki do terminu, jeśli nic nie zrobimy (nie wydatek). Plan uwalnia ten kapitał wcześniej.')
         if len(pl) == 0:
             st.success('Brak partii zagrożonych przeterminowaniem przy bieżącym tempie popytu.')
         else:
@@ -201,16 +262,38 @@ with tab5:
             st.dataframe(ob[['magazyn', 'sku_name', 'partia_id', 'ilosc', 'dni_do_waznosci', 'popyt_dzienny']].rename(columns={'magazyn': 'Magazyn', 'sku_name': 'Produkt', 'partia_id': 'Partia', 'ilosc': 'Ilość', 'dni_do_waznosci': 'Dni do ważności', 'popyt_dzienny': 'Popyt dzienny (szt.)'}), width='stretch', hide_index=True)
         st.caption('Dane partii i wszystkie parametry kosztowe są syntetyczne/założone, nie pochodzą z NEUCA. Plan to rekomendacja: człowiek decyduje, a transfer i wstrzymanie partii wymagają akceptacji osoby odpowiedzialnej (QA).')
 
-        # ---------- zatwierdzenie planu (człowiek decyduje) ----------
-        st.divider(); st.subheader('Zatwierdzenie planu')
+        # ---------- decyzje planisty i dziennik (człowiek decyduje) ----------
+        st.divider(); st.subheader('Decyzje planisty i dziennik')
+        POW = ['—', 'Brak akceptacji QA', 'Promocja niemożliwa (cena urzędowa / umowa)', 'Zapas potrzebny (kontrakt / przetarg)', 'Zmiana popytu / zdarzenie MZ', 'Koszt wyższy niż zakładany', 'Inny (opisz w uwagach)']
         if len(pl):
-            kz1, kz2 = st.columns([2, 1]); kto = kz1.text_input('Planista (imię i nazwisko)', key='sl_kto'); uw = kz1.text_input('Uwagi / warunki (np. po akceptacji QA)', key='sl_uw')
-            if kz2.button('Zatwierdzam plan', disabled=not kto.strip()):
-                zat = pl.copy(); zat['zatwierdzil'] = kto.strip(); zat['uwagi'] = uw; zat['data_zatwierdzenia'] = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
-                st.session_state['sl_zat'] = zat
-            if 'sl_zat' in st.session_state:
-                st.success('Plan zatwierdzony w tej sesji (aplikacja nie składa zamówień ani transferów). Pobierz zapis decyzji:')
-                st.download_button('Pobierz zatwierdzony plan (CSV)', st.session_state['sl_zat'].to_csv(index=False).encode('utf-8-sig'), 'plan_zatwierdzony.csv', 'text/csv')
+            base_ed = pl[['magazyn', 'sku_name', 'partia_id', 'akcja', 'szt', 'netto_zl']].reset_index(drop=True).copy()
+            base_ed['Decyzja'] = 'Zatwierdzam'; base_ed['Powód (przy odrzuceniu/zmianie)'] = '—'; base_ed['Uwagi'] = ''
+            ed = st.data_editor(base_ed, hide_index=True, width='stretch', key=f"sl_dec_{len(pl)}_{int(pl.netto_zl.sum())}", disabled=['magazyn', 'sku_name', 'partia_id', 'akcja', 'szt', 'netto_zl'],
+                column_config={'Decyzja': st.column_config.SelectboxColumn(options=['Zatwierdzam', 'Odrzucam', 'Zmieniam'], required=True),
+                               'Powód (przy odrzuceniu/zmianie)': st.column_config.SelectboxColumn(options=POW, required=True),
+                               'magazyn': 'Magazyn', 'sku_name': 'Produkt', 'partia_id': 'Partia', 'akcja': 'Działanie AI', 'szt': 'Szt.', 'netto_zl': 'Netto (zł)'})
+            kz1, kz2 = st.columns([2, 1]); kto = kz1.text_input('Planista (imię i nazwisko)', key='sl_kto')
+            if kz2.button('Zapisz decyzje w dzienniku', disabled=not kto.strip()):
+                zle = ed[(ed['Decyzja'] != 'Zatwierdzam') & (ed['Powód (przy odrzuceniu/zmianie)'] == '—')]
+                if len(zle): st.error(f'Podaj powód dla {len(zle)} decyzji „Odrzucam/Zmieniam”.')
+                else:
+                    nowe = ed.copy(); nowe['planista'] = kto.strip(); nowe['data'] = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+                    st.session_state['dziennik'] = pd.concat([st.session_state.get('dziennik', pd.DataFrame()), nowe], ignore_index=True)
+                    st.success(f'Zapisano {len(nowe)} decyzji w dzienniku tej sesji (aplikacja nie składa zamówień ani transferów).')
+        dz = st.session_state.get('dziennik')
+        if dz is not None and len(dz):
+            zg_ = dz[dz['Decyzja'] == 'Zatwierdzam']; nz_ = dz[dz['Decyzja'] != 'Zatwierdzam']
+            d1, d2, d3, d4 = st.columns(4)
+            d1.metric('Decyzje w dzienniku', len(dz)); d2.metric('Zgodność z rekomendacją AI', f"{len(zg_) / len(dz) * 100:.0f}%")
+            d3.metric('Netto zatwierdzone (zł)', fm(zg_['Netto (zł)'].sum())); d4.metric('Netto odrzucone / zmienione (zł)', fm(nz_['Netto (zł)'].sum()))
+            if len(nz_):
+                pw = nz_['Powód (przy odrzuceniu/zmianie)'].value_counts().rename_axis('Powód').reset_index(name='Liczba')
+                st.markdown('**Dlaczego człowiek nadpisuje AI**')
+                st.altair_chart(alt.Chart(pw).mark_bar(color='#009DE1').encode(y=alt.Y('Powód:N', sort='-x', title=None), x=alt.X('Liczba:Q', title='Liczba decyzji', axis=alt.Axis(tickMinStep=1))), width='stretch')
+            with st.expander('Pełny dziennik decyzji'):
+                st.dataframe(dz, width='stretch', hide_index=True)
+            st.download_button('Pobierz dziennik decyzji (CSV)', dz.to_csv(index=False).encode('utf-8-sig'), 'dziennik_decyzji.csv', 'text/csv')
+            st.caption('Dziennik istnieje tylko w tej sesji przeglądarki; w produkcji trafiałby do systemu z audytem. Powody nadpisań to sygnał do poprawy reguł AI.')
 
         # ---------- asystent planisty ----------
         st.divider(); st.subheader('Asystent planisty')

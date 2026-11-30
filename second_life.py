@@ -19,12 +19,18 @@ def sprawdz(p):
     if (p['ilosc'] < 0).any() or (p['dni_do_waznosci'] < 0).any(): raise ValueError('Ilość i dni do ważności nie mogą być ujemne.')
     return p
 
+def _sprzedaz(mu, e, d, T):
+    """Oczekiwana sprzedaż do dnia T: popyt bazowy, a od dnia d (zdarzenie MZ) popyt zmieniony o ułamek e."""
+    return mu * (T + e * np.clip(T - d, 0, None))
+
 def ryzyko(p, par=None):
     """FEFO: dla każdej partii liczy ile sztuk nie zdąży się sprzedać przed końcem ważności przy bieżącym tempie popytu."""
     par = {**DOMYSLNE, **(par or {})}; p = sprawdz(p.copy())
     p = p.sort_values(['magazyn', 'sku_id', 'dni_do_waznosci']).reset_index(drop=True)
     p['skumulowane'] = p.groupby(['magazyn', 'sku_id'])['ilosc'].cumsum()
-    p['sprzedaz_do_terminu'] = p['popyt_dzienny'] * p['dni_do_waznosci']
+    if 'efekt_popytu' not in p.columns: p['efekt_popytu'] = 0.0      # zdarzenia MZ: zmiana popytu (ułamek) od dnia 'dni_do_zdarzenia'
+    if 'dni_do_zdarzenia' not in p.columns: p['dni_do_zdarzenia'] = 0
+    p['sprzedaz_do_terminu'] = _sprzedaz(p['popyt_dzienny'], p['efekt_popytu'], p['dni_do_zdarzenia'], p['dni_do_waznosci'])
     p['szt_zagrozone'] = (p['skumulowane'] - p['sprzedaz_do_terminu']).clip(lower=0).clip(upper=p['ilosc']).round(0)
     p['wartosc_zagrozona_zl'] = p['szt_zagrozone'] * p['unit_cost_pln']
     pokrycie = p['skumulowane'] / p['sprzedaz_do_terminu'].replace(0, np.nan)
@@ -37,8 +43,10 @@ def _pojemnosc(p, mag, sku, T, par):
     if len(m) == 0: return 0.0, 0.0
     mu = float(m['popyt_dzienny'].iloc[0]); okno = T - par['transport_dni']
     if okno < par['min_dni_po_transferze'] or mu <= 0: return 0.0, mu
+    e = float(m['efekt_popytu'].iloc[0]) if 'efekt_popytu' in m.columns else 0.0
+    d = float(m['dni_do_zdarzenia'].iloc[0]) if 'dni_do_zdarzenia' in m.columns else 0.0
     wlasne = float(m.loc[m.dni_do_waznosci <= T, 'ilosc'].sum())
-    return max(0.0, mu * okno - wlasne), mu
+    return max(0.0, float(_sprzedaz(mu, e, d, okno)) - wlasne), mu
 
 def plan(p, par=None):
     """Dla każdej zagrożonej partii dobiera działania (transfer -> promocja -> zwrot -> odpis) wg wartości netto na sztukę."""

@@ -133,11 +133,13 @@ def podsumowanie(r):
 
 
 # ================= REKOMENDACJE I ROI (używane w aplikacji) =================
-def rekomendacje(test, te, z=Z, review=7):
+def rekomendacje(test, te, z=Z, review=7, korekta=None):
     """Rekomendacja zamówień na ostatni dzień danych testowych. Prognoza = średnia z 4 ostatnich pełnych tygodni (MA4)."""
     t = test.sort_values('date'); ost = t.groupby('sku_id').tail(1).set_index('sku_id')
     wk = do_tygodni(t); mu = (wk.sort_values('week').groupby('sku_id').tail(4).groupby('sku_id')['demand'].mean() / 7)
     sig = t.groupby('sku_id')['demand_units'].std(); rows = []
+    korekta = korekta or {}   # zdarzenia MZ: sku_id -> mnożnik popytu (np. 0.8)
+    mu = mu * mu.index.map(lambda s: korekta.get(s, 1.0)).astype(float); sig = sig * sig.index.map(lambda s: korekta.get(s, 1.0)).astype(float)
     for sku, c in ost.iterrows():
         m = mu[sku]; s = sig[sku]; L = c.lead_time_days
         L_eff = L + ((1 - c.fulfillment_rate) * 22 if c.is_deficit else 0)
@@ -153,7 +155,8 @@ def rekomendacje(test, te, z=Z, review=7):
         rows.append(dict(sku_id=sku, sku_name=c.sku_name, category=c.category, prognoza_dzienna=round(m, 1), stan_magazynowy=round(c.stock_end),
             w_drodze=round(c.on_order_units), punkt_zamowienia=round(rop), poziom_docelowy=round(S), pokrycie_dni=round(min(pokrycie, 999)),
             dni_do_waznosci_najstarszej=int(c.days_to_expiry_oldest), rekomendacja=rek, ilosc_do_zamowienia=q,
-            ryzyko=', '.join(ryzyko) if ryzyko else '-', wartosc_zapasu_zl=round(c.stock_end * c.unit_cost_pln)))
+            ryzyko=', '.join(ryzyko) if ryzyko else '-', wartosc_zapasu_zl=round(c.stock_end * c.unit_cost_pln),
+            korekta_zdarzenia_proc=round((korekta.get(sku, 1.0) - 1) * 100, 1)))
     df = pd.DataFrame(rows)
     kol = {'ZAMÓW': 0, 'WSTRZYMAJ / ZMNIEJSZ ZAPAS': 1, 'OK': 2}
     df['_k'] = df['rekomendacja'].map(kol)
